@@ -26,16 +26,19 @@
 int fct_SignedByte(int page, int offset)
 {
 	// Ouvrir le fichier binaire
-
+	std::ifstream simuleDisque("simuleDisque.bin", std::ios::binary);
 	unsigned int LENGTH = 1; // Le byte signé a une longueur de 1 byte
 
-	// nomduFichier.seekg(...); // Trouver l'endroit correspondant au byte signé dans le fichier
-	// nomduFichier.read(...);	 // Lire cet emplacement
+	simuleDisque.seekg(page * PAGE_t + offset); // Trouver l'endroit correspondant au byte signé dans le fichier
+	char fileRead;
+	simuleDisque.read(&fileRead, LENGTH); // Lire cet emplacement
+	int valeur = static_cast<signed char>(fileRead);
 
 	// Fermer le fichier
+	simuleDisque.close();
 
 	// Retourner la valeur du byte signé
-	return 0;
+	return valeur;
 }
 
 ////////////////////////////////////////////////////////////////
@@ -70,6 +73,7 @@ int main()
 	int adressePhysique[1000] = {0}; // Adresses Physiques
 	int tablePage[256][2] = {0};	 // Table de page
 	std::vector<int> adresseLogique; // Adresses Logiques
+	int frame = 0;
 
 	// Lire le fichier d'adresses à traduire
 	std::ifstream addresses("addresses.txt");
@@ -108,29 +112,42 @@ int main()
 		bits_offset.push_back(std::stoi(offset.to_string(), nullptr, 2));
 	}
 
-	// // Table de pages
-	// // Une adresse à la fois, vérifier si elle est dans la table de page
+	// Table de pages
+	// Une adresse à la fois, vérifier si elle est dans la table de page
 
-	// for (int i = 0; i < bits_page.size(); i++)
-	// {
+	for (int i = 0; i < bits_page.size(); i++)
+	{
+		if (tablePage[bits_page[i]][1] != 1)
+		{
+			std::cout << "Page non-chargée dans la table" << std::endl;
+			// Charger la page
+			std::ifstream simuleDisque("simuleDisque.bin", std::ios::binary);
 
-	// 	if (tablePage[bits_page[i]][1] != 1)
-	// 	{
-	// 		std::cout << "Page non-chargée dans la table" << std::endl;
-	// 		// Charger la page
-	// 	}
-	// }
+			simuleDisque.seekg(bits_page[i] * PAGE_t);
+			char fileRead[PAGE_t];
+			simuleDisque.read(fileRead, PAGE_t); // Lire cet emplacement
 
-	// // Calcul de l'adresse physique
-	// for (int i = 0; i < bits_page.size(); i++)
-	// {
-	// 	// Construire en bits et traduire en décimal
+			for (int j = 0; j < PAGE_t; j++)
+			{
+				memPhysique[j + (frame * PAGE_t)] = static_cast<signed char>(fileRead[j]);
+			}
 
-	// 	// Obtenir la valeur du byte signé
-	// 	... = fct_SignedByte(bits_page[i], bits_offset[i]);
-	// }
+			// Fermer le fichier
+			simuleDisque.close();
 
-	// // Ecrire le fichier de sortie
+			tablePage[bits_page[i]][1] = 1;
+			tablePage[bits_page[i]][0] = frame++;
+		}
+	}
+
+	// Calcul de l'adresse physique
+	for (int i = 0; i < bits_page.size(); i++)
+	{
+		int frame = tablePage[bits_page[i]][0];
+
+		adressePhysique[i] = (frame * PAGE_t) + bits_offset[i];
+		std::cout << "Virtual address: " << adresseLogique[i] << " Physical address: " << adressePhysique[i] << " Value: " << memPhysique[(frame * PAGE_t) + bits_offset[i]] << std::endl;
+	}
 
 	return 0;
 }
