@@ -72,16 +72,22 @@ int main()
 	int memPhysique[65536] = {0};	 // Mémoire physique
 	int adressePhysique[1000] = {0}; // Adresses Physiques
 	int tablePage[256][2] = {0};	 // Table de page
+	int TLB[16][2] = {0};			 // TLB (cache)
+	int TLB_LRU[16];				 // Talbeau pour le LRU du TLB
+	int TLB_Used = 0;				 // Nombre de fois que le TLB à été utilisé
+	int TLB_Unused = 0;				 // Nombre de fois que le TLB n'a pas été utilisé
+	int pageFault = 0;				 // Nombre de Page Fault
+	int LRU = 0;					 // Compteur pour le LRU
 	std::vector<int> adresseLogique; // Adresses Logiques
 	int frame = 0;
 
 	// Lire le fichier d'adresses à traduire
 	std::ifstream addresses("addresses.txt");
 
-	std::string ligne;
+	std::string ligne; // Variable pour stocker chaque ligne du fichier
 	while (std::getline(addresses, ligne))
 	{
-		adresseLogique.push_back(std::stoi(ligne));
+		adresseLogique.push_back(std::stoi(ligne)); // Convertir la ligne en entier et l'ajouter au vecteur
 	}
 	addresses.close();
 
@@ -99,55 +105,128 @@ int main()
 	unsigned r2 = 0;
 	r2 = createMask(8, 15);
 
-	// Boucler sur les 1000 adresses
+	// Initialise le TLB et le LRU
+	for (int i = 0; i < 16; i++)
+	{
+		TLB[i][0] = -1;
+		TLB[i][1] = -1;
+		TLB_LRU[i] = -1;
+	}
+
 	for (int i = 0; i < adresseLogique.size(); i++)
 	{
-		std::bitset<16> A = adresseLogique[i];
+		std::bitset<16> A = adresseLogique[i]; // Convertir l'adresse logique en bits
 
-		std::bitset<8> offset(A.to_ulong() & r);
-		std::bitset<8> page((A.to_ulong() & r2) >> 8);
+		std::bitset<8> offset(A.to_ulong() & r);	   // Lire les bits 0 à 7 (offset)
+		std::bitset<8> page((A.to_ulong() & r2) >> 8); // Lire les bits 8 à 15 (page)
 
 		// Vecteurs de page et d'offset
-		bits_page.push_back(std::stoi(page.to_string(), nullptr, 2));
-		bits_offset.push_back(std::stoi(offset.to_string(), nullptr, 2));
-	}
+		bits_page.push_back(std::stoi(page.to_string(), nullptr, 2));	  // Convertir les bits en entier et les ajouter au vecteur
+		bits_offset.push_back(std::stoi(offset.to_string(), nullptr, 2)); // Convertir les bits en entier et les ajouter au vecteur
 
-	// Table de pages
-	// Une adresse à la fois, vérifier si elle est dans la table de page
+		int currentPage = bits_page[i];
 
-	for (int i = 0; i < bits_page.size(); i++)
-	{
-		if (tablePage[bits_page[i]][1] != 1)
+		int frameTLB = -1; // Initialise le frame à -1 pour indiquer qu'il n'a pas été trouvé dans le TLB
+
+		// Vérifier si la page est dans le TLB
+		for (int j = 0; j < 16; j++)
 		{
-			std::cout << "Page non-chargée dans la table" << std::endl;
-			// Charger la page
-			std::ifstream simuleDisque("simuleDisque.bin", std::ios::binary);
-
-			simuleDisque.seekg(bits_page[i] * PAGE_t);
-			char fileRead[PAGE_t];
-			simuleDisque.read(fileRead, PAGE_t); // Lire cet emplacement
-
-			for (int j = 0; j < PAGE_t; j++)
+			if (TLB[j][0] == currentPage)
 			{
-				memPhysique[j + (frame * PAGE_t)] = static_cast<signed char>(fileRead[j]);
+				frameTLB = TLB[j][1]; // Récupérer le frame correspondant à la page dans le TLB
+
+				TLB_Used++;			// Incrémenter le compteur de TLB utilisé
+				TLB_LRU[j] = ++LRU; // Mettre à jour le compteur LRU pour cette élément du TLB
+
+				break;
+			}
+		}
+
+		// Si la page n'est pas dans le TLB, vérifier la table de page
+		if (frameTLB == -1)
+		{
+			TLB_Unused++; // Incrémenter le compteur de TLB non utilisé
+
+			// Vérifier si la page est dans la table de page
+			if (tablePage[currentPage][1] != 1)
+			{
+				pageFault++; // Incrémenter le compteur de page fault
+
+				std::cout << "Page non-chargée dans la table" << std::endl;
+
+				// Charger la page depuis le disque
+				std::ifstream simuleDisque("simuleDisque.bin", std::ios::binary);
+
+				simuleDisque.seekg(currentPage * PAGE_t);
+
+				char fileRead[PAGE_t];
+
+				simuleDisque.read(fileRead, PAGE_t); // Lire cet emplacement
+
+				for (int j = 0; j < PAGE_t; j++)
+				{
+					memPhysique[j + (frame * PAGE_t)] = static_cast<signed char>(fileRead[j]); // Stock la page dans la mémoire physique
+				}
+
+				// Fermer le fichier
+				simuleDisque.close();
+
+				tablePage[currentPage][1] = 1;		 // Marque la page comme chargée dans la table de page
+				tablePage[currentPage][0] = frame++; // Met le frame correspondant à la page dans la table de page
 			}
 
-			// Fermer le fichier
-			simuleDisque.close();
+			frameTLB = tablePage[currentPage][0];
 
-			tablePage[bits_page[i]][1] = 1;
-			tablePage[bits_page[i]][0] = frame++;
+			int positionTLB = -1;
+
+			// Vérifier si le TLB a de la place pour une nouvelle entrée
+			for (int j = 0; j < 16; j++)
+			{
+				if (TLB[j][0] == -1)
+				{
+					positionTLB = j;
+					break;
+				}
+			}
+
+			// Si le TLB est plein, trouver la position de l'entrée la moins récemment utilisée (LRU)
+			if (positionTLB == -1)
+			{
+				int tempsMinimum = TLB_LRU[0];
+				positionTLB = 0;
+
+				for (int j = 1; j < 16; j++)
+				{
+					if (TLB_LRU[j] < tempsMinimum)
+					{
+						tempsMinimum = TLB_LRU[j];
+						positionTLB = j;
+					}
+				}
+			}
+
+			TLB[positionTLB][0] = currentPage; // Mettre la page dans le TLB
+			TLB[positionTLB][1] = frameTLB;	   // Mettre le frame correspondant à la page dans le TLB
+			TLB_LRU[positionTLB] = ++LRU;	   // Mettre à jour le compteur LRU pour cette élément du TLB
 		}
+
+		adressePhysique[i] = (frameTLB * PAGE_t) + bits_offset[i]; // Calculer l'adresse physique en combinant le frame et l'offset
+
+		std::ofstream sortie("sortie.txt", std::ios::app);
+		sortie << "Virtuelle : " << adresseLogique[i]
+			   << " Physique : " << adressePhysique[i]
+			   << " Valeur décimale : " << memPhysique[adressePhysique[i]]
+			   << " Valeur binaire : " << std::bitset<8>(memPhysique[adressePhysique[i]])
+			   << std::endl;
+		sortie.close();
 	}
 
-	// Calcul de l'adresse physique
-	for (int i = 0; i < bits_page.size(); i++)
-	{
-		int frame = tablePage[bits_page[i]][0];
-
-		adressePhysique[i] = (frame * PAGE_t) + bits_offset[i];
-		std::cout << "Virtual address: " << adresseLogique[i] << " Physical address: " << adressePhysique[i] << " Value: " << memPhysique[(frame * PAGE_t) + bits_offset[i]] << std::endl;
-	}
+	std::ofstream sortie("sortie.txt", std::ios::app);
+	sortie << "TLB : " << TLB_Used
+		   << " Page Fault : " << pageFault
+		   << " TLB missed : " << TLB_Unused
+		   << std::endl;
+	sortie.close();
 
 	return 0;
 }
