@@ -113,6 +113,8 @@ int main()
 		TLB_LRU[i] = -1;
 	}
 
+	std::ofstream sortie("sortie.txt");
+
 	for (int i = 0; i < adresseLogique.size(); i++)
 	{
 		std::bitset<16> A = adresseLogique[i]; // Convertir l'adresse logique en bits
@@ -212,18 +214,20 @@ int main()
 
 		adressePhysique[i] = (frameTLB * PAGE_t) + bits_offset[i]; // Calculer l'adresse physique en combinant le frame et l'offset
 
-		std::ofstream sortie("sortie.txt", std::ios::app);
 		sortie << "Virtuelle : " << adresseLogique[i]
 			   << " Physique : " << adressePhysique[i]
 			   << " Valeur décimale : " << memPhysique[adressePhysique[i]]
 			   << " Valeur binaire : " << std::bitset<8>(memPhysique[adressePhysique[i]])
 			   << std::endl;
-		sortie.close();
 	}
 
-	std::ofstream sortie("sortie.txt", std::ios::app);
-	sortie << "TLB : " << TLB_Used
-		   << " Page Fault : " << pageFault
+	std::cout << "TLB : " << TLB_Used << "( " << (static_cast<double>(TLB_Used) / adresseLogique.size()) * 100 << "% )"
+			  << " Page Fault : " << pageFault << "( " << (static_cast<double>(pageFault) / adresseLogique.size()) * 100 << "% )"
+			  << " TLB missed : " << TLB_Unused
+			  << std::endl;
+
+	sortie << "TLB : " << TLB_Used << "( " << (static_cast<double>(TLB_Used) / adresseLogique.size()) * 100 << "% )"
+		   << " Page Fault : " << pageFault << "( " << (static_cast<double>(pageFault) / adresseLogique.size()) * 100 << "% )"
 		   << " TLB missed : " << TLB_Unused
 		   << std::endl;
 	sortie.close();
